@@ -98,7 +98,7 @@ def handle_client(websocket):
         connected_clients.discard(websocket)
         print("[WS] Client removed:", websocket.remote_address)
 
-async def run_server():
+def run_server():
     websockets.serve(
         handle_client, "0.0.0.0", 8765, ping_interval=20, ping_timeout=20
     )
@@ -115,9 +115,6 @@ def gen_tray_code(cycle_start_time_iso):
             digits += c
     return digits
 
-
-def gen_id():
-    return str(uuid.uuid4()).upper()
 
 # Main loop
 async def main():
@@ -187,6 +184,7 @@ async def main():
                             alarm = cur_ateq["alarm"]
                             if alarm:
                                 print("ATEQ dang bao Alarm")
+                                continue
 
 
                         except (IOError, TimeoutError) as e:
@@ -204,7 +202,7 @@ async def main():
                             print ("Máy đã vào trạng thái đo")
                             if cycle_id is None:
                                 cycle_start_time = datetime.now().isoformat(timespec="seconds")
-                                cycle_id = gen_id()
+                                cycle_id = str(uuid.uuid4()).upper()
                                 tray_code = gen_tray_code(cycle_start_time)
                                 log.info(f"[MEASURE] CYCLE START | ID={cycle_id} | Tray_code={tray_code}")
                                 try:
