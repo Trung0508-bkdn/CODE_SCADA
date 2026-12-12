@@ -58,121 +58,6 @@ CMD_READ_PARAMETERS = 0x0020
 CMD_READ_PROGRAM_NAME = 0x2000
 CMD_READ_LAST_RESULT = 0x8000
 
-# Database
-# def connect_db():
-#     while True:
-#         try:
-#             conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
-
-#             conn.row_factory = sqlite3.Row
-
-#             # Giúp đọc/ghi đồng thời tốt hơn
-#             conn.execute("PRAGMA journal_mode=WAL;")
-
-#             print("SQLite connected:", DB_PATH)
-
-#             return conn
-
-#         except Exception as e:
-#             print("SQLite connect error:", e)
-#             traceback.print_exc()
-
-#             print("Retry after 5 seconds...")
-#             time.sleep(5)
-
-# def create_table(conn):
-#     cursor = conn.cursor()
-
-#     cursor.execute("""
-#         CREATE TABLE IF NOT EXISTS test_result (
-#             id INTEGER PRIMARY KEY AUTOINCREMENT,
-#             cycle_id TEXT,
-#             tray_code TEXT,
-#             program_name TEXT,
-#             status TEXT,
-#             test_time REAL,
-#             setting_time REAL,
-#             actual_pressure REAL,
-#             actual_leak REAL,
-#             pressure_unit TEXT,
-#             leak_unit TEXT,
-#             data_pressure TEXT,
-#             data_leak TEXT,
-#             start_time TEXT,
-#             end_time TEXT
-#         )
-#     """)
-
-#     conn.commit()
-
-#     conn.commit()
-
-# def insert_result(conn, result):
-#     cursor = conn.cursor()
-
-#     cursor.execute("""
-#         INSERT INTO test_result (
-#             cycle_id,
-#             tray_code,
-#             program_name,
-#             status,
-#             test_time,
-#             setting_time,
-#             actual_pressure,
-#             actual_leak,
-#             pressure_unit,
-#             leak_unit,
-#             data_pressure,
-#             data_leak,
-#             start_time,
-#             end_time
-#         )
-#         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-#     """, (
-#         result["id"],
-#         result["trayCode"],
-#         result["programName"],
-#         result["status"],
-#         result["testTime"],
-#         result["settingCycleTime"],
-#         result["actualPressure"],
-#         result["actualLeak"],
-#         result["pressureUnit"],
-#         result["leakUnit"],
-#         json.dumps(result["dataPressure"]),
-#         json.dumps(result["dataLeak"]),
-#         result["startTime"],
-#         result["endTime"]
-#     ))
-
-#     conn.commit()
-
-#     print("[DB] Da luu ket qua")
-    
-# def execute_sql(sql, params=()):
-#     while True:
-#         try:
-#             with sqlite3.connect(DB_PATH, timeout=30) as conn:
-
-#                 conn.row_factory = sqlite3.Row
-
-#                 cursor = conn.cursor()
-
-#                 cursor.execute(sql, params)
-
-#                 conn.commit()
-
-#                 return cursor
-
-#         except sqlite3.OperationalError as e:
-#             print("SQLite error:", e)
-
-#             time.sleep(2)
-
-#         except Exception as e:
-#             print("Database error:", e)
-
-#             time.sleep(5)
 # WebSocket
 
 async def handle_client(websocket):
@@ -256,6 +141,8 @@ async def main():
             client = await websockets.connect("ws://127.0.0.1:8765")
             # connect ATEQ
             ateq = connect_ateq(ATEQ_IP)
+            # khoi tao bien check ket noi client
+            countClientNotConnected = 0
             while True:
                 try:
                     print("Main loop running...")
@@ -283,8 +170,7 @@ async def main():
                         log.warning("[ATEQ] Kiem tra ket noi that bai: %s", e)
                         response = None
 
-                    # khoi tao bien check ket noi client
-                    countClientNotConnected = 0
+                    
                     # check client connection and check database connection and check ATEQ connection
                     if client.state.name == "OPEN" and ateq and response is not None and not response.error:
                         print("Client and database connection are alive. Sending message...")
@@ -428,25 +314,6 @@ async def main():
                         print("Đọc giá trị cycle end")
                         print("Máy đã hoàn thành việc đo")
                         final_data = {
-                            # "id": cycle_id,
-                            # "trayCode": tray_code,
-                            # "programName": f"PR{program_number + 1}",
-
-                            # "status": status,  # PASS, FAIL hoac UNKNOWN
-                            # "testTime": test_time_now,
-                            # "settingTime": read_current_test_time(ateq),
-
-                            # "startTime": cycle_start_time,
-                            # "endTime": cycle_end_time,
-
-                            # "actualPressure": actual_pressure,
-                            # "actualLeak": actual_leak,
-                            # "pressureUnit": units["pressure_unit"],
-                            # "leakUnit": units["leak_unit"],
-
-                            # "dataPressure": pressure_array,
-                            # "dataLeak": leak_array,
-                            # "cycleEnd": True,
                             "id": cycle_id,
                             "trayCode": tray_code,
                             "programName": f"PR{program_number + 1}",
@@ -456,7 +323,7 @@ async def main():
                             "leakUnit": units["leak_unit"],
                             "actualPressure": actual_pressure,
                             "actualLeak": actual_leak,
-                            "testTime": test_time_now,
+                            "testTime": test_duration,
                             "settingCycleTime": read_current_test_time(ateq),
                             "dataPressure": pressure_array,
                             "dataLeak": leak_array,
@@ -502,7 +369,7 @@ async def main():
                         ateq = connect_ateq(ATEQ_IP)
                 except Exception as e:
                     print("Error in main loop:", e)
-                    traceback.print_exc()
+                    traceback.print_exc() 
                     print("Reconnecting in 1 seconds...")
                     await asyncio.sleep(1)
                 await asyncio.sleep(1)
