@@ -1,4 +1,4 @@
-
+import asyncio
 import websockets
 import traceback
 import sqlite3
@@ -18,7 +18,9 @@ from ATEQ import (
 )
 from test1 import read_current_test_time
 from test_reconnect import read_test_time
+import random
 import logging
+from pathlib import Path
 from datetime import datetime
 
 # Cau hinh logging: chi hien thi tren Terminal
@@ -30,6 +32,8 @@ logging.basicConfig(
     ],
     force=True
 )
+
+# An log INFO cua thu vien pycomm3
 logging.getLogger("pycomm3").setLevel(logging.WARNING)
 
 log = logging.getLogger(__name__)
@@ -54,15 +58,129 @@ CMD_READ_PARAMETERS = 0x0020
 CMD_READ_PROGRAM_NAME = 0x2000
 CMD_READ_LAST_RESULT = 0x8000
 
+# Database
+# def connect_db():
+#     while True:
+#         try:
+#             conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
 
+#             conn.row_factory = sqlite3.Row
+
+#             # Giúp đọc/ghi đồng thời tốt hơn
+#             conn.execute("PRAGMA journal_mode=WAL;")
+
+#             print("SQLite connected:", DB_PATH)
+
+#             return conn
+
+#         except Exception as e:
+#             print("SQLite connect error:", e)
+#             traceback.print_exc()
+
+#             print("Retry after 5 seconds...")
+#             time.sleep(5)
+
+# def create_table(conn):
+#     cursor = conn.cursor()
+
+#     cursor.execute("""
+#         CREATE TABLE IF NOT EXISTS test_result (
+#             id INTEGER PRIMARY KEY AUTOINCREMENT,
+#             cycle_id TEXT,
+#             tray_code TEXT,
+#             program_name TEXT,
+#             status TEXT,
+#             test_time REAL,
+#             setting_time REAL,
+#             actual_pressure REAL,
+#             actual_leak REAL,
+#             pressure_unit TEXT,
+#             leak_unit TEXT,
+#             data_pressure TEXT,
+#             data_leak TEXT,
+#             start_time TEXT,
+#             end_time TEXT
+#         )
+#     """)
+
+#     conn.commit()
+
+#     conn.commit()
+
+# def insert_result(conn, result):
+#     cursor = conn.cursor()
+
+#     cursor.execute("""
+#         INSERT INTO test_result (
+#             cycle_id,
+#             tray_code,
+#             program_name,
+#             status,
+#             test_time,
+#             setting_time,
+#             actual_pressure,
+#             actual_leak,
+#             pressure_unit,
+#             leak_unit,
+#             data_pressure,
+#             data_leak,
+#             start_time,
+#             end_time
+#         )
+#         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+#     """, (
+#         result["id"],
+#         result["trayCode"],
+#         result["programName"],
+#         result["status"],
+#         result["testTime"],
+#         result["settingCycleTime"],
+#         result["actualPressure"],
+#         result["actualLeak"],
+#         result["pressureUnit"],
+#         result["leakUnit"],
+#         json.dumps(result["dataPressure"]),
+#         json.dumps(result["dataLeak"]),
+#         result["startTime"],
+#         result["endTime"]
+#     ))
+
+#     conn.commit()
+
+#     print("[DB] Da luu ket qua")
+    
+# def execute_sql(sql, params=()):
+#     while True:
+#         try:
+#             with sqlite3.connect(DB_PATH, timeout=30) as conn:
+
+#                 conn.row_factory = sqlite3.Row
+
+#                 cursor = conn.cursor()
+
+#                 cursor.execute(sql, params)
+
+#                 conn.commit()
+
+#                 return cursor
+
+#         except sqlite3.OperationalError as e:
+#             print("SQLite error:", e)
+
+#             time.sleep(2)
+
+#         except Exception as e:
+#             print("Database error:", e)
+
+#             time.sleep(5)
 # WebSocket
 
-def handle_client(websocket):
+async def handle_client(websocket):
     print("Client connected:", websocket.remote_address)
     connected_clients.add(websocket)
 
     try:
-       for message in websocket:
+        async for message in websocket:
             # Kiem tra message co phai JSON hop le khong
             try:
                 json.loads(message)
@@ -77,7 +195,7 @@ def handle_client(websocket):
                     continue
 
                 try:
-                    client.send(message)
+                    await client.send(message)
 
                 except websockets.exceptions.ConnectionClosed:
                     connected_clients.discard(client)
@@ -98,11 +216,13 @@ def handle_client(websocket):
         connected_clients.discard(websocket)
         print("[WS] Client removed:", websocket.remote_address)
 
-def run_server():
-    websockets.serve(
+async def run_server():
+    async with websockets.serve(
         handle_client, "0.0.0.0", 8765, ping_interval=20, ping_timeout=20
-    )
-    print("WebSocket server running: ws://0.0.0.0:8765")
+    ):
+        print("WebSocket server running: ws://0.0.0.0:8765")
+
+        await asyncio.Future()
 
 # ATEQ
 
@@ -116,15 +236,19 @@ def gen_tray_code(cycle_start_time_iso):
     return digits
 
 
+def gen_id():
+    return str(uuid.uuid4()).upper()
+
 # Main loop
 async def main():
     cycle_id = None
     tray_code = None
+    test_start_mono = None
     while True:
         try:
             # Chạy server nền, không chặn main loop.
-            run_server()
-            time.sleep(0.1)
+            server_task = asyncio.create_task(run_server())
+            await asyncio.sleep(0.1)
             # conn = connect_db()
             # create_table(conn)
             # cursor = conn.cursor()
@@ -154,6 +278,8 @@ async def main():
                             raise ConnectionError("ATEQ khong phan hoi hop le")
 
                     except Exception as e:
+                        # Khong continue tai day.
+                        # De chuong trinh di tiep xuong nhanh else ben duoi.
                         log.warning("[ATEQ] Kiem tra ket noi that bai: %s", e)
                         response = None
 
@@ -184,7 +310,6 @@ async def main():
                             alarm = cur_ateq["alarm"]
                             if alarm:
                                 print("ATEQ dang bao Alarm")
-                                continue
 
 
                         except (IOError, TimeoutError) as e:
@@ -196,13 +321,13 @@ async def main():
 
                         if step_code != STEP_TEST:
                             print("Máy chưa vào trạng thái đo. Chờ 1 giây và kiểm tra lại...")
-                            time.sleep(1)
+                            await asyncio.sleep(1)
                             continue
-                        if step_code == STEP_TEST:
+                        if step_code == STEP_TEST :
                             print ("Máy đã vào trạng thái đo")
                             if cycle_id is None:
                                 cycle_start_time = datetime.now().isoformat(timespec="seconds")
-                                cycle_id = str(uuid.uuid4()).upper()
+                                cycle_id = gen_id()
                                 tray_code = gen_tray_code(cycle_start_time)
                                 log.info(f"[MEASURE] CYCLE START | ID={cycle_id} | Tray_code={tray_code}")
                                 try:
@@ -255,13 +380,13 @@ async def main():
                                                 "cycleEnd": cycle_end
                                                 }
                                             print(payload)
-                                            client.send(json.dumps(payload))
+                                            await client.send(json.dumps(payload))
                                             counter_loop = 0
                                             # if test_time_now >= read_current_program_test_time(ateq)["test_time_seconds"]:
                                             #     print("Đã đạt thời gian chu trình test")
                                             #     await asyncio.sleep(5)
                                             #     break
-                                    time.sleep(0.2)
+                                    await asyncio.sleep(0.2)
                                 except (IOError, TimeoutError) as e:
                                     log.error(f"[MEASURE] Mat ket noi: {e}")
                                     break 
@@ -279,7 +404,7 @@ async def main():
                                 time.sleep(0.2)
                             except (IOError, TimeoutError) as e:
                                 log.error(f"[CHECK] Khong the doc trang thai cycle end: {e}")
-                            time.sleep(0.2)
+                            await asyncio.sleep(0.2)
 
 
                         print("Kết thúc quá trình đo")
@@ -349,16 +474,17 @@ async def main():
                         cycle_start_time = None
                         pressure_array = []
                         leak_array = []
+                        test_start_mono = None
                         # await asyncio.sleep(10) 
 
                     else:
                         print("Client or database or ATEQ connection lost. Reconnecting...")
-                        countClientNotConnected += 1
                         # reconnect WS
                         if countClientNotConnected >= 3:
                             print("Client connection lost for 3 times. Exiting...")
                             break
                         if client.state.name != "OPEN":
+                            countClientNotConnected += 1
                             client = await websockets.connect("ws://127.0.0.1:8765")
                         # reconnect DB
                         # if not conn:
@@ -367,22 +493,27 @@ async def main():
                         # ATEQ connection 
                         if not ateq:
                             try:
+                                # Dong connection cu neu van con object
                                 if ateq is not None:
                                     ateq.close()
                             except Exception:
                                 pass
                                 # Tao connection moi
-                            ateq = connect_ateq(ATEQ_IP)
+                        ateq = connect_ateq(ATEQ_IP)
                 except Exception as e:
-                    print("Loi", e)
+                    print("Error in main loop:", e)
+                    traceback.print_exc()
+                    print("Reconnecting in 1 seconds...")
+                    await asyncio.sleep(1)
+                await asyncio.sleep(1)
         except Exception as e:
             print("SERVER ERROR:", e)
             traceback.print_exc()
 
             print("Restart server after 5 seconds...")
-            time.sleep(5)
+            await asyncio.sleep(5)
         
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
